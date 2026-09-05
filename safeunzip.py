@@ -17,7 +17,7 @@ def safe_unzip(zip_path, extract_to):
     """
     安全解压 ZIP 文件：
     1. 拼接所有 raw bytes 检测全局编码。
-    2. 展示置信度前十的编码候选，附带解码预览，供用户选择。
+    2. 展示置信度前十的编码候选，附带解码预览，支持选择或手动输入编码。
     3. 自动剥离单层根目录 (避免嵌套文件夹)。
     4. 防止目录遍历攻击 (Zip Slip)。
     """
@@ -47,18 +47,13 @@ def safe_unzip(zip_path, extract_to):
             global_encoding = 'utf-8'  # 默认后备编码
             if has_non_utf8 and combined_raw_bytes:
                 results = from_bytes(bytes(combined_raw_bytes))
-                candidates = list(results)
+                top_n = list(results)[:10]
+                preview_raw = raw_bytes_list[:5]
 
-                if candidates:
-                    # 取前 10 个候选
-                    top_n = candidates[:10]
-
+                if top_n:
                     print("\n" + "=" * 70)
                     print("🔍 检测到以下编码候选（按置信度从高到低排列）：")
                     print("=" * 70)
-
-                    # 取最多 5 个文件名用于预览
-                    preview_raw = raw_bytes_list[:5]
 
                     for idx, match in enumerate(top_n, 1):
                         enc = match.encoding
@@ -69,34 +64,45 @@ def safe_unzip(zip_path, extract_to):
                         print(f"\n  [{idx:>2}] 编码: {enc:<20} 置信度: {confidence:.2%}")
                         print(f"       预览: {preview_str}")
 
-                    print("\n" + "-" * 70)
-                    print(f"  [ 0] 使用默认 utf-8")
-                    print("-" * 70)
-
-                    while True:
-                        choice = input("\n请输入编号选择编码 (直接回车选择第 1 个): ").strip()
-                        if choice == "":
-                            choice_idx = 1
-                        else:
-                            try:
-                                choice_idx = int(choice)
-                            except ValueError:
-                                print("⚠️ 请输入有效的数字编号。")
-                                continue
-
-                        if choice_idx == 0:
-                            global_encoding = 'utf-8'
-                            print(f"\n✅ 已选择编码: utf-8 (默认)")
-                            break
-                        elif 1 <= choice_idx <= len(top_n):
-                            global_encoding = top_n[choice_idx - 1].encoding
-                            confidence = 1.0 - top_n[choice_idx - 1].chaos
-                            print(f"\n✅ 已选择编码: {global_encoding} (置信度: {confidence:.2%})")
-                            break
-                        else:
-                            print(f"⚠️ 请输入 0 ~ {len(top_n)} 之间的数字。")
                 else:
-                    print("⚠️ 无法准确推断全局编码，将尝试使用 utf-8 fallback。")
+                    print("⚠️ 无法准确推断全局编码，可手动输入编码或使用默认 utf-8。")
+
+                print("\n" + "-" * 70)
+                print("  [ 0] 使用默认 utf-8")
+                print("  也可直接输入编码名称，例如 gbk、big5、shift_jis。")
+                print("-" * 70)
+
+                default_hint = "选择第 1 个" if top_n else "使用 utf-8"
+                while True:
+                    choice = input(f"\n请输入编号或编码名称 (直接回车{default_hint}): ").strip()
+                    if choice == "":
+                        choice_idx = 1 if top_n else 0
+                    else:
+                        try:
+                            choice_idx = int(choice)
+                        except ValueError:
+                            try:
+                                b''.decode(choice)
+                                previews = preview_filenames(zf, choice, preview_raw)
+                            except (LookupError, ValueError):
+                                print(f"⚠️ 无效或不支持的文本编码: {choice}，请重新输入。")
+                                continue
+                            global_encoding = choice
+                            print(f"\n✅ 已选择编码: {global_encoding} (手动输入)")
+                            print(f"       预览: {' | '.join(previews)}")
+                            break
+
+                    if choice_idx == 0:
+                        global_encoding = 'utf-8'
+                        print(f"\n✅ 已选择编码: utf-8 (默认)")
+                        break
+                    elif 1 <= choice_idx <= len(top_n):
+                        global_encoding = top_n[choice_idx - 1].encoding
+                        confidence = 1.0 - top_n[choice_idx - 1].chaos
+                        print(f"\n✅ 已选择编码: {global_encoding} (置信度: {confidence:.2%})")
+                        break
+                    else:
+                        print(f"⚠️ 请输入 0 ~ {len(top_n)} 之间的数字，或直接输入编码名称。")
 
             # --- 第 2.5 步：解析所有文件名并检测单根目录结构 ---
             decoded_files = []  # 存储 (info, 真实文件名)
